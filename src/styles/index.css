@@ -1,14 +1,388 @@
-/* src/index.css */
+/* ============================================================================
+   frontend/src/styles/index.css
+   Rôle : Design System officiel de Nero Compta V2.
+          Contient tous les tokens CSS (Mode Clair & Mode Sombre OLED) fournis
+          par le designer, la typographie et les classes utilitaires métier.
+   ============================================================================ */
 
 @import "tailwindcss";
 
-/* On active le Dark Mode manuel par classe pour Tailwind v4 */
-@custom-variant dark (&:where(.dark, .dark *));
+/* Active le mode sombre Tailwind v4 aussi bien sur .dark que sur [data-theme="dark"] */
+@custom-variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *));
 
-html.dark{
-    color-scheme: dark;
+/* ============================================================================
+   1. TOKENS MODE CLAIR (par défaut)
+   ============================================================================ */
+:root {
+  color-scheme: light;
+
+  /* Fonds et surfaces (neutres teintés vert-charbon) */
+  --bg: #F6F7F5;
+  --bg-sunken: #EEF0ED;
+  --surface: #FFFFFF;
+  --surface-2: #F1F3F0;
+  --surface-3: #E7EAE6;
+  --surface-raised: #FFFFFF;
+  --border: #DFE3DD;
+  --border-strong: #C6CDC4;
+  --grid: rgba(11, 18, 14, 0.055);
+
+  /* Textes */
+  --text: #0B120E;
+  --text-2: #3D4841;
+  --text-3: #66726A;
+  --text-disabled: #A0AAA3;
+
+  /* Accent émeraude unique */
+  --accent: #0C8C45;
+  --accent-hover: #0A7A3C;
+  --accent-active: #086933;
+  --on-accent: #FFFFFF;
+  --accent-soft: #E3F5EA;
+  --accent-text: #0A6F37;
+
+  /* États métier */
+  --success: #0F7F5C;
+  --success-soft: #E1F4EC;
+  --warning: #A25B00;
+  --warning-soft: #FFF1D6;
+  --danger: #C42B2B;
+  --danger-soft: #FDE7E6;
+  --danger-solid: #C42B2B;
+  --info: #1F5FCC;
+  --info-soft: #E5EDFB;
+
+  /* Interactions et couches */
+  --hover: rgba(11, 18, 14, 0.045);
+  --pressed: rgba(11, 18, 14, 0.09);
+  --focus: #0C8C45;
+  --scrim: rgba(8, 14, 10, 0.50);
+  --tooltip-bg: #16201A;
+  --tooltip-text: #F2F5F3;
+  --skeleton-a: #E9ECE8;
+  --skeleton-b: #F4F6F3;
+  --shadow: 0 1px 2px rgba(11, 18, 14, 0.06), 0 4px 14px rgba(11, 18, 14, 0.05);
+  --shadow-lg: 0 12px 40px rgba(11, 18, 14, 0.18);
+
+  /* Séries graphiques (Recharts) */
+  --chart-1: #0C8C45;
+  --chart-2: #2F6BD6;
+  --chart-3: #C98A1B;
+  --chart-4: #6F7D75;
+  --chart-5: #C2456B;
 }
 
-html{
-    color-scheme: light;
+/* ============================================================================
+   2. TOKENS MODE SOMBRE (OLED #090B0A, profondeur par éclaircissement surfaces)
+   ============================================================================ */
+html.dark,
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg: #090B0A;
+  --bg-sunken: #050606;
+  --surface: #101311;
+  --surface-2: #161A17;
+  --surface-3: #1D221E;
+  --surface-raised: #1A1F1B;
+  --border: #232A25;
+  --border-strong: #364038;
+  --grid: rgba(255, 255, 255, 0.04);
+
+  --text: #F2F5F3;
+  --text-2: #B6C0B9;
+  --text-3: #8B968F;
+  --text-disabled: #5A645D;
+
+  --accent: #2FDD72;
+  --accent-hover: #52E88C;
+  --accent-active: #22C45E;
+  --on-accent: #05140A;
+  --accent-soft: rgba(47, 221, 114, 0.13);
+  --accent-text: #5BE88D;
+
+  --success: #3DDBA0;
+  --success-soft: rgba(61, 219, 160, 0.13);
+  --warning: #F6B84B;
+  --warning-soft: rgba(246, 184, 75, 0.13);
+  --danger: #FF6E6B;
+  --danger-soft: rgba(255, 110, 107, 0.13);
+  --danger-solid: #E5484D;
+  --info: #6AA2FF;
+  --info-soft: rgba(106, 162, 255, 0.13);
+
+  --hover: rgba(255, 255, 255, 0.055);
+  --pressed: rgba(255, 255, 255, 0.10);
+  --focus: #2FDD72;
+  --scrim: rgba(0, 0, 0, 0.70);
+  --tooltip-bg: #E9EEEA;
+  --tooltip-text: #0B120E;
+  --skeleton-a: #171C18;
+  --skeleton-b: #222823;
+  --shadow: 0 0 0 rgba(0, 0, 0, 0);
+  --shadow-lg: 0 16px 48px rgba(0, 0, 0, 0.6);
+
+  --chart-1: #2FDD72;
+  --chart-2: #6AA2FF;
+  --chart-3: #F2B544;
+  --chart-4: #9BA8A0;
+  --chart-5: #F0789B;
+}
+
+/* ============================================================================
+   3. STYLES DE BASE & TYPOGRAPHIE
+   ============================================================================ */
+html,
+body {
+  margin: 0;
+  background-color: var(--bg);
+  color: var(--text);
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  font-size: 15px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+h1, h2, h3, .font-display {
+  font-family: 'Manrope', 'Inter', sans-serif;
+  letter-spacing: -0.02em;
+}
+
+/* Chiffres financiers parfaitement alignés en colonne (tabular-nums) */
+.nc-num {
+  font-family: 'Inter', sans-serif;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+/* Police monospace réservée aux identifiants, codes PIN et cartes du coffre-fort */
+.nc-mono {
+  font-family: 'JetBrains Mono', monospace;
+}
+
+/* Anneau de focus accessible sur tous les éléments interactifs */
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* ============================================================================
+   4. CALQUE QUADRILLAGE PERFORMANT (60fps sur mobile PWA sans lag de scroll)
+   ============================================================================ */
+.nc-grid-backdrop {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background-image:
+    linear-gradient(var(--grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+
+.nc-grid-backdrop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at 50% 0%, transparent 20%, var(--bg) 85%);
+}
+
+/* ============================================================================
+   5. COMPOSANTS RÉUTILISABLES DU DESIGN SYSTEM
+   ============================================================================ */
+@layer components {
+    .nc-card {
+    background-color: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    box-shadow: var(--shadow);
+    }
+
+    .nc-input {
+    width: 100%;
+    height: 42px;
+    border-radius: 10px;
+    border: 1px solid var(--border-strong);
+    background-color: var(--surface-2);
+    color: var(--text);
+    padding: 0 12px;
+    font-size: 14px;
+    transition: border-color 0.15s, box-shadow 0.15s;
+    }
+
+    .nc-input:focus {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+    }
+
+    .nc-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    height: 40px;
+    padding: 0 16px;
+    border-radius: 10px;
+    font-weight: 600;
+    font-size: 14px;
+    border: 1px solid transparent;
+    cursor: pointer;
+    transition: background-color 0.15s, border-color 0.15s, transform 0.1s;
+    }
+
+    .nc-btn:active:not(:disabled) {
+    transform: scale(0.98);
+    }
+
+    .nc-btn:disabled {
+    background-color: var(--surface-3);
+    color: var(--text-disabled);
+    border-color: var(--border);
+    cursor: not-allowed;
+    }
+
+    .nc-btn-primary {
+    background-color: var(--accent);
+    color: var(--on-accent);
+    }
+    .nc-btn-primary:hover:not(:disabled) {
+    background-color: var(--accent-hover);
+    }
+
+    .nc-btn-secondary {
+    background-color: var(--surface);
+    color: var(--text);
+    border-color: var(--border-strong);
+    }
+    .nc-btn-secondary:hover:not(:disabled) {
+    background-color: var(--surface-3);
+    }
+
+    .nc-btn-ghost {
+    background-color: transparent;
+    color: var(--text-2);
+    }
+    .nc-btn-ghost:hover:not(:disabled) {
+    background-color: var(--hover);
+    color: var(--text);
+    }
+
+    .nc-btn-danger {
+    background-color: var(--danger-solid);
+    color: #FFFFFF;
+    }
+
+    /* Mode Discret (floutage instantané des montants et mots de passe en public) */
+    .nc-secret-blur {
+    filter: blur(7px);
+    user-select: none;
+    transition: filter 0.2s ease;
+    }
+}
+
+/* ============================================================================
+   6. ANIMATIONS FUTURISTES (Transition Auth + Survol précision)
+   ============================================================================ */
+@keyframes nc-ring-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes nc-logo-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.86);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes nc-progress-fill {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(0%);
+  }
+}
+
+.nc-animate-ring {
+  animation: nc-ring-spin 1.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.nc-animate-pop {
+  animation: nc-logo-pop 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.nc-animate-progress {
+  animation: nc-progress-fill 0.75s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* ============================================================================
+   7. TIROIR COULISSANT (SLIDE-OVER) & CARTES DE PRÉCISION FUTURISTES
+   ============================================================================ */
+@keyframes nc-slide-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.nc-drawer-panel {
+  background-color: var(--surface-raised);
+  border-left: 1px solid var(--border);
+  box-shadow: var(--shadow-lg);
+  animation: nc-slide-in-right 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Liseré supérieur émeraude très discret au survol (effet précision OLED) */
+.nc-card-pro {
+  position: relative;
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  box-shadow: var(--shadow);
+  transition: border-color 0.2s ease, transform 0.18s ease;
+}
+
+.nc-card-pro:hover {
+  border-color: var(--border-strong);
+}
+
+
+/* ============================================================================
+   8. OVERLAYS CENTRÉS & FLOUTÉS (MODALES + TIROIRS LATÉRAUX)
+   ============================================================================ */
+.nc-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  overflow-y: auto;
+  background-color: var(--scrim);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.nc-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  justify-content: flex-end;
+  background-color: var(--scrim);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
 }
