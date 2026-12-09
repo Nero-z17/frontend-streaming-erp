@@ -386,3 +386,50 @@ h1, h2, h3, .font-display {
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
 }
+
+/* ============================================================================
+   7. ANIMATIONS CARROUSEL DE PRÉSENTATION (/welcome)
+   ============================================================================ */
+@keyframes nc-slide-up-fade {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes nc-bar-grow {
+  0% {
+    transform: scaleY(0);
+  }
+  100% {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes nc-toast-slide {
+  0% {
+    opacity: 0;
+    transform: translateX(18px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.nc-welcome-enter {
+  animation: nc-slide-up-fade 0.42s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.nc-welcome-bar {
+  transform-origin: bottom;
+  animation: nc-bar-grow 0.65s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.nc-welcome-toast {
+  animation: nc-toast-slide 0.5s cubic-bezier(0.16, 1, 0.3, 1) 0.2s both;
+}

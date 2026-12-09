@@ -20,6 +20,7 @@ import Inventory from './pages/Inventory';
 import Sales from './pages/Sales';
 import Finances from './pages/Finances';
 import Settings from './pages/Settings';
+import Welcome from './pages/Welcome';
 
 import AppShell from './components/common/AppShell';
 import CommandPalette from './components/common/CommandPalette';
@@ -48,31 +49,6 @@ const PrivateRoute = ({ children, allowIncomplete = false }) => {
   return children;
 };
 
-/**
- * Placeholder temporaire pour le futur carrousel de découverte (/welcome).
- */
-const WelcomeCarouselPlaceholder = () => (
-  <div className="min-h-screen relative flex items-center justify-center px-4">
-    <div className="nc-grid-backdrop" aria-hidden="true" />
-    <div className="relative z-10 nc-card p-8 max-w-md w-full text-center space-y-5">
-      <div
-        className="w-12 h-12 rounded-2xl mx-auto flex items-center justify-center"
-        style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-text)' }}
-      >
-        <Sparkles className="w-6 h-6" />
-      </div>
-      <h1 className="font-display font-extrabold text-2xl">Bienvenue sur Nero Compta</h1>
-      <p className="text-sm" style={{ color: 'var(--text-2)' }}>
-        Votre espace est prêt. Le carrousel interactif de découverte des fonctionnalités viendra
-        ici dans la dernière étape.
-      </p>
-      <Link to="/app" className="w-full nc-btn nc-btn-primary h-11">
-        Accéder à mon Cockpit
-        <ArrowRight className="w-4 h-4" />
-      </Link>
-    </div>
-  </div>
-);
 
 function App() {
   // États globaux des 2 tiroirs/overlays accessibles partout dans l'app
@@ -99,7 +75,7 @@ function App() {
           path="/welcome"
           element={
             <PrivateRoute>
-              <WelcomeCarouselPlaceholder />
+              <Welcome />
             </PrivateRoute>
           }
         />

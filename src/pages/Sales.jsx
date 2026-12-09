@@ -129,6 +129,7 @@ const Sales = () => {
   const [clients, setClients] = useState([]);
   const [services, setServices] = useState([]);
   const [accounts, setAccounts] = useState([]);
+  const [templates, setTemplates] = useState([]);
   const [loading, setLoading] = useState(true);
 
   // Recherche, filtres et groupes clients ouverts (accordéons)
@@ -196,16 +197,18 @@ const Sales = () => {
   const fetchAll = useCallback(async () => {
     try {
       setLoading(true);
-      const [subsRes, cltRes, srvRes, accRes] = await Promise.all([
+      const [subsRes, cltRes, srvRes, accRes, tplRes] = await Promise.all([
         api.get('/subscriptions'),
         api.get('/clients'),
         api.get('/services'),
         api.get('/accounts'),
+        api.get('/settings/templates'),
       ]);
       setSubscriptions(subsRes.data || []);
       setClients(cltRes.data || []);
       setServices(srvRes.data || []);
       setAccounts(accRes.data || []);
+      setTemplates(tplRes.data || []);
     } catch (err) {
       console.error('Erreur chargement ventes :', err);
       toast.error(t('common.errorGeneric'));
@@ -403,20 +406,50 @@ const Sales = () => {
    * Ouvre WhatsApp en 1 clic avec un message de relance adapté
    * (impayé en priorité, sinon rappel d'expiration / renouvellement).
    */
+  /**
+   * Ouvre WhatsApp en utilisant automatiquement le modèle enregistré dans
+   * Paramètres > Modèles WhatsApp (UNPAID, EXPIRED ou REMINDER).
+   */
   const handleRemindClient = (sub) => {
     const cleanPhone = (sub.client?.whatsapp_number || '').replace(/\D/g, '');
     const remaining = Math.max(0, sub.agreed_price - sub.amount_paid);
     const endDateStr = new Date(sub.end_date).toLocaleDateString(locale);
 
-    let msg = '';
-    if (remaining > 0) {
-      msg = isEn
-        ? `Hello ${sub.client?.name}, quick reminder regarding your ${sub.service?.name} subscription: a remaining balance of ${remaining.toLocaleString(locale)} ${currency} is still pending. Thank you!`
-        : `Bonjour ${sub.client?.name}, petit rappel concernant votre abonnement ${sub.service?.name} : il reste un solde de ${remaining.toLocaleString(locale)} ${currency} à régler. Merci !`;
-    } else {
-      msg = isEn
-        ? `Hello ${sub.client?.name}, your ${sub.service?.name} subscription ends on ${endDateStr}. Would you like to renew it to avoid interruption?`
-        : `Bonjour ${sub.client?.name}, votre abonnement ${sub.service?.name} arrive à échéance le ${endDateStr}. Souhaitez-vous le renouveler pour éviter toute coupure ?`;
+    // Choix automatique du bon type de modèle selon la situation de l'abonnement
+    const targetType =
+      remaining > 0 ? 'UNPAID' : sub.status === 'EXPIRED' ? 'EXPIRED' : 'REMINDER';
+
+    const matchedTemplate =
+      templates.find((tpl) => tpl.type === targetType) ||
+      templates.find((tpl) => tpl.type === 'REMINDER');
+
+    // Texte de secours uniquement si aucun modèle n'existe en base
+    let msg = matchedTemplate?.content;
+    if (!msg) {
+      msg =
+        remaining > 0
+          ? isEn
+            ? `Hello {client}, quick reminder regarding your {service} subscription: {remaining} ${currency} is still pending.`
+            : `Bonjour {client}, petit rappel pour votre abonnement {service} : il reste {remaining} ${currency} à régler.`
+          : isEn
+            ? `Hello {client}, your {service} subscription ends on {end_date}. Would you like to renew it?`
+            : `Bonjour {client}, votre abonnement {service} arrive à échéance le {end_date}. Souhaitez-vous le renouveler ?`;
+    }
+
+    // Injection des variables dynamiques dans le modèle
+    const replacements = {
+      '{client}': sub.client?.name || '',
+      '{service}': sub.service?.name || '',
+      '{profile}': sub.profile?.name || '-',
+      '{pin}': sub.profile?.pin_code || (isEn ? 'None' : 'Aucun'),
+      '{end_date}': endDateStr,
+      '{remaining}': remaining.toLocaleString(locale),
+      '{email}': sub.profile?.account?.email || '-',
+      '{password}': '-',
+    };
+
+    for (const [token, value] of Object.entries(replacements)) {
+      msg = msg.replaceAll(token, value);
     }
 
     window.open(`https://wa.me/${cleanPhone}?text=${encodeURIComponent(msg)}`, '_blank');
