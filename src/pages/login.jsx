@@ -1,10 +1,12 @@
 // ============================================================================
 // frontend/src/pages/Login.jsx
-// Rôle : Portail d'authentification futuriste de Nero Compta V2.
-//        Gère 3 états fluides dans une seule interface sans rechargement :
-//          - 'login'    : Connexion classique + Google + Démo
+// Rôle : Portail d'authentification complet de Nero Compta V2.
+//        Gère 5 états fluides dans une seule interface :
+//          - 'login'    : Connexion classique + Google + Démo + Mot de passe oublié
 //          - 'register' : Création de compte Email + MDP + Google
-//          - 'otp'      : Vérification par code à 6 chiffres (6 cases dédiées)
+//          - 'otp'      : Vérification d'email (6 cases dédiées)
+//          - 'forgot'   : Demande de code de réinitialisation par email
+//          - 'reset'    : Saisie OTP 6 chiffres + nouveau mot de passe
 // ============================================================================
 
 import React, { useState, useRef, useEffect } from 'react';
@@ -23,16 +25,30 @@ import {
   Sun,
   Moon,
   RefreshCw,
+  KeyRound,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+import { useLanguage } from '../context/LanguageContext';
 
 const Login = () => {
-  const { login, register, verifyEmail, resendOtp, loginWithGoogle, loginDemo } = useAuth();
+  const {
+    login,
+    register,
+    verifyEmail,
+    resendOtp,
+    forgotPassword,
+    resetPassword,
+    loginWithGoogle,
+    loginDemo,
+  } = useAuth();
   const { theme, toggleTheme } = useTheme();
+  const { lang, setLanguage } = useLanguage();
   const navigate = useNavigate();
 
-  // Mode actif : 'login' | 'register' | 'otp'
+  const isEn = lang === 'en';
+
+  // Mode actif : 'login' | 'register' | 'otp' | 'forgot' | 'reset'
   const [mode, setMode] = useState('login');
 
   // Champs de formulaire
@@ -47,22 +63,34 @@ const Login = () => {
   const [resendCooldown, setResendCooldown] = useState(0);
   const otpRefs = useRef([]);
 
+  // Largeur responsive du bouton GoogleLogin (évite tout débordement < 360px)
+  const [googleBtnWidth, setGoogleBtnWidth] = useState(() =>
+    typeof window !== 'undefined' ? Math.min(340, Math.max(240, window.innerWidth - 96)) : 320
+  );
+
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [infoMsg, setInfoMsg] = useState('');
 
-  // Compte à rebours pour le bouton "Renvoyer le code"
+  useEffect(() => {
+    const onResize = () => {
+      setGoogleBtnWidth(Math.min(340, Math.max(240, window.innerWidth - 96)));
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
   useEffect(() => {
     if (resendCooldown <= 0) return;
     const timer = setTimeout(() => setResendCooldown((c) => c - 1), 1000);
     return () => clearTimeout(timer);
   }, [resendCooldown]);
 
-  /**
-   * Redirige intelligemment après une connexion réussie :
-   * -> /onboarding si le compte n'est pas encore configuré
-   * -> /app sinon
-   */
+  const resetFeedback = () => {
+    setError('');
+    setInfoMsg('');
+  };
+
   const redirectAfterAuth = (userData) => {
     if (userData && !userData.onboarding_completed && userData.role !== 'DEMO') {
       navigate('/onboarding');
@@ -75,21 +103,24 @@ const Login = () => {
   const handleLoginSubmit = async (e) => {
     e.preventDefault();
     setLoading(true);
-    setError('');
-    setInfoMsg('');
+    resetFeedback();
 
     try {
       const userData = await login(identifier, password);
       redirectAfterAuth(userData);
     } catch (err) {
       const data = err.response?.data;
-      // Si l'utilisateur existe mais n'avait pas fini sa vérification OTP, on bascule sur l'écran OTP
       if (data?.code === 'EMAIL_NOT_VERIFIED' && data?.email) {
         setEmail(data.email);
+        setOtpDigits(['', '', '', '', '', '']);
         setMode('otp');
-        setInfoMsg("Votre email n'est pas encore vérifié. Saisissez le code reçu ou demandez-en un nouveau.");
+        setInfoMsg(
+          isEn
+            ? 'Your email is not verified yet. Enter the code you received or request a new one.'
+            : "Votre email n'est pas encore vérifié. Saisissez le code reçu ou demandez-en un nouveau."
+        );
       } else {
-        setError(data?.error || "Identifiants incorrects.");
+        setError(data?.error || (isEn ? 'Invalid credentials.' : 'Identifiants incorrects.'));
       }
     } finally {
       setLoading(false);
@@ -99,15 +130,20 @@ const Login = () => {
   // --- SOUMISSION INSCRIPTION ---
   const handleRegisterSubmit = async (e) => {
     e.preventDefault();
-    setError('');
-    setInfoMsg('');
+    resetFeedback();
 
     if (password.length < 8) {
-      setError("Le mot de passe doit contenir au moins 8 caractères.");
+      setError(
+        isEn
+          ? 'Password must be at least 8 characters.'
+          : 'Le mot de passe doit contenir au moins 8 caractères.'
+      );
       return;
     }
     if (password !== confirmPassword) {
-      setError("Les deux mots de passe ne correspondent pas.");
+      setError(
+        isEn ? 'Passwords do not match.' : 'Les deux mots de passe ne correspondent pas.'
+      );
       return;
     }
 
@@ -115,11 +151,94 @@ const Login = () => {
     try {
       const res = await register(email, password);
       setEmail(res.email);
+      setOtpDigits(['', '', '', '', '', '']);
       setMode('otp');
       setResendCooldown(60);
-      setInfoMsg(`Code à 6 chiffres envoyé à ${res.email}. Vérifiez aussi vos spams.`);
+      setInfoMsg(
+        isEn
+          ? `6-digit code sent to ${res.email}. Check your spam folder too.`
+          : `Code à 6 chiffres envoyé à ${res.email}. Vérifiez aussi vos spams.`
+      );
     } catch (err) {
-      setError(err.response?.data?.error || "Erreur lors de la création du compte.");
+      setError(
+        err.response?.data?.error ||
+          (isEn ? 'Failed to create account.' : 'Erreur lors de la création du compte.')
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // --- MOT DE PASSE OUBLIÉ : ÉTAPE 1 (DEMANDE CODE OTP) ---
+  const handleForgotSubmit = async (e) => {
+    e.preventDefault();
+    setLoading(true);
+    resetFeedback();
+
+    try {
+      await forgotPassword(email);
+      setOtpDigits(['', '', '', '', '', '']);
+      setPassword('');
+      setConfirmPassword('');
+      setResendCooldown(60);
+      setMode('reset');
+      setInfoMsg(
+        isEn
+          ? `If an account exists for ${email}, a 6-digit reset code has been sent.`
+          : `Si un compte existe pour ${email}, un code de réinitialisation à 6 chiffres a été envoyé.`
+      );
+    } catch (err) {
+      setError(
+        err.response?.data?.error ||
+          (isEn ? 'Unable to send reset code.' : "Impossible d'envoyer le code.")
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // --- MOT DE PASSE OUBLIÉ : ÉTAPE 2 (VALIDATION CODE + NOUVEAU MDP) ---
+  const handleResetSubmit = async (e) => {
+    e.preventDefault();
+    resetFeedback();
+
+    const code = otpDigits.join('');
+    if (code.length !== 6) {
+      setError(isEn ? 'Please enter the 6-digit code.' : 'Veuillez saisir les 6 chiffres du code.');
+      return;
+    }
+    if (password.length < 8) {
+      setError(
+        isEn
+          ? 'Password must be at least 8 characters.'
+          : 'Le mot de passe doit contenir au moins 8 caractères.'
+      );
+      return;
+    }
+    if (password !== confirmPassword) {
+      setError(
+        isEn ? 'Passwords do not match.' : 'Les deux mots de passe ne correspondent pas.'
+      );
+      return;
+    }
+
+    setLoading(true);
+    try {
+      await resetPassword(email, code, password);
+      setIdentifier(email);
+      setPassword('');
+      setConfirmPassword('');
+      setMode('login');
+      setInfoMsg(
+        isEn
+          ? 'Password updated! You can now sign in with your new password.'
+          : 'Mot de passe mis à jour ! Vous pouvez maintenant vous connecter.'
+      );
+    } catch (err) {
+      setError(
+        err.response?.data?.error ||
+          (isEn ? 'Invalid or expired code.' : 'Code incorrect ou expiré.')
+      );
     } finally {
       setLoading(false);
     }
@@ -135,7 +254,6 @@ const Login = () => {
       return;
     }
 
-    // Support du copier-coller direct des 6 chiffres (Ctrl+V)
     if (clean.length > 1) {
       const pasted = clean.slice(0, 6).split('');
       const next = ['', '', '', '', '', ''];
@@ -143,34 +261,28 @@ const Login = () => {
         next[i] = d;
       });
       setOtpDigits(next);
-      const focusIdx = Math.min(pasted.length, 5);
-      otpRefs.current[focusIdx]?.focus();
+      otpRefs.current[Math.min(pasted.length, 5)]?.focus();
       return;
     }
 
     const next = [...otpDigits];
     next[index] = clean[0];
     setOtpDigits(next);
-
-    // Passe automatiquement à la case suivante
-    if (index < 5) {
-      otpRefs.current[index + 1]?.focus();
-    }
+    if (index < 5) otpRefs.current[index + 1]?.focus();
   };
 
   const handleOtpKeyDown = (index, e) => {
-    // Retour arrière : revient à la case précédente si la case actuelle est vide
     if (e.key === 'Backspace' && !otpDigits[index] && index > 0) {
       otpRefs.current[index - 1]?.focus();
     }
   };
 
-  // --- VALIDATION DU CODE OTP ---
+  // --- VALIDATION DU CODE OTP (VÉRIFICATION EMAIL) ---
   const handleVerifyOtp = async (e) => {
     e.preventDefault();
     const code = otpDigits.join('');
     if (code.length !== 6) {
-      setError("Veuillez saisir les 6 chiffres du code.");
+      setError(isEn ? 'Please enter the 6-digit code.' : 'Veuillez saisir les 6 chiffres du code.');
       return;
     }
 
@@ -180,23 +292,34 @@ const Login = () => {
       const userData = await verifyEmail(email, code);
       redirectAfterAuth(userData);
     } catch (err) {
-      setError(err.response?.data?.error || "Code incorrect ou expiré.");
+      setError(
+        err.response?.data?.error ||
+          (isEn ? 'Invalid or expired code.' : 'Code incorrect ou expiré.')
+      );
     } finally {
       setLoading(false);
     }
   };
 
-  // --- RENVOI DU CODE OTP ---
+  // --- RENVOI DU CODE OTP (Inscription ou Reset MDP) ---
   const handleResendOtp = async () => {
     if (resendCooldown > 0) return;
-    setError('');
-    setInfoMsg('');
+    resetFeedback();
     try {
-      await resendOtp(email);
+      if (mode === 'reset') {
+        await forgotPassword(email);
+      } else {
+        await resendOtp(email);
+      }
       setResendCooldown(60);
-      setInfoMsg("Nouveau code envoyé dans votre boîte mail.");
+      setInfoMsg(
+        isEn ? 'A new code has been sent to your inbox.' : 'Nouveau code envoyé dans votre boîte mail.'
+      );
     } catch (err) {
-      setError(err.response?.data?.error || "Impossible de renvoyer le code.");
+      setError(
+        err.response?.data?.error ||
+          (isEn ? 'Unable to resend code.' : 'Impossible de renvoyer le code.')
+      );
     }
   };
 
@@ -208,7 +331,10 @@ const Login = () => {
       const userData = await loginWithGoogle(credentialResponse.credential);
       redirectAfterAuth(userData);
     } catch (err) {
-      setError(err.response?.data?.error || "Échec de la connexion avec Google.");
+      setError(
+        err.response?.data?.error ||
+          (isEn ? 'Google sign-in failed.' : 'Échec de la connexion avec Google.')
+      );
     } finally {
       setLoading(false);
     }
@@ -221,75 +347,104 @@ const Login = () => {
     try {
       await loginDemo();
       navigate('/app');
-    } catch (err) {
-      setError("Impossible d'ouvrir le mode démo.");
+    } catch {
+      setError(isEn ? 'Unable to launch demo mode.' : "Impossible d'ouvrir le mode démo.");
     } finally {
       setLoading(false);
     }
   };
 
   const hasGoogleClientId = Boolean(import.meta.env.VITE_GOOGLE_CLIENT_ID);
+  const showTabsAndOAuth = mode === 'login' || mode === 'register';
+
+  // Bloc réutilisable des 6 cases OTP
+  const renderOtpInputs = () => (
+    <div className="grid grid-cols-6 gap-2">
+      {otpDigits.map((digit, idx) => (
+        <input
+          key={idx}
+          ref={(el) => (otpRefs.current[idx] = el)}
+          type="text"
+          inputMode="numeric"
+          maxLength={6}
+          value={digit}
+          onChange={(e) => handleOtpChange(idx, e.target.value)}
+          onKeyDown={(e) => handleOtpKeyDown(idx, e)}
+          className="nc-input nc-mono text-center text-lg font-bold h-12 px-0"
+          aria-label={`${isEn ? 'Digit' : 'Chiffre'} ${idx + 1}`}
+        />
+      ))}
+    </div>
+  );
 
   return (
     <div className="min-h-screen relative grid grid-cols-1 lg:grid-cols-12">
       <div className="nc-grid-backdrop" aria-hidden="true" />
 
       {/* ====================================================================
-          PANNEAU GAUCHE FUTURISTE (PC uniquement — Vitrine de précision OLED)
+          PANNEAU GAUCHE (PC uniquement)
          ==================================================================== */}
       <aside className="hidden lg:flex lg:col-span-6 relative overflow-hidden flex-col justify-between p-12 bg-[#090B0A] text-[#F2F5F3] border-r border-[#232A25]">
-        {/* Lueur émeraude très maîtrisée en haut à gauche (profondeur futuriste, zéro néon) */}
         <div
           className="pointer-events-none absolute -top-32 -left-32 w-[480px] h-[480px] rounded-full opacity-20 blur-3xl"
           style={{ background: 'radial-gradient(circle, #2FDD72 0%, transparent 70%)' }}
         />
 
-        {/* Haut : Retour + Marque */}
         <div className="relative z-10 flex items-center justify-between">
           <Link
             to="/"
             className="inline-flex items-center gap-2 text-xs font-medium text-[#8B968F] hover:text-[#F2F5F3] transition"
           >
             <ArrowLeft className="w-4 h-4" />
-            Retour à l'accueil
+            {isEn ? 'Back to home' : "Retour à l'accueil"}
           </Link>
           <span className="text-[11px] nc-mono px-2.5 py-1 rounded-full border border-[#232A25] text-[#5BE88D] bg-[#101311]">
             v2.0 · SYSTEM READY
           </span>
         </div>
 
-        {/* Centre : Message fort + architecture sécurité */}
         <div className="relative z-10 max-w-lg space-y-6">
           <div className="w-14 h-14 rounded-2xl bg-[#101311] border border-[#232A25] p-2.5 flex items-center justify-center shadow-2xl">
             <img src="/logo-nero.png" alt="Nero Compta" className="w-full h-full object-contain" />
           </div>
 
           <h1 className="font-display font-extrabold text-4xl leading-[1.08] tracking-tight">
-            Votre centre de commande financier{' '}
-            <span className="text-[#2FDD72]">nouvelle génération</span>.
+            {isEn ? (
+              <>
+                Your next-gen financial <span className="text-[#2FDD72]">command center</span>.
+              </>
+            ) : (
+              <>
+                Votre centre de commande financier{' '}
+                <span className="text-[#2FDD72]">nouvelle génération</span>.
+              </>
+            )}
           </h1>
 
           <p className="text-sm leading-relaxed text-[#B6C0B9]">
-            Services partagés ou directs, trésorerie MTN MoMo & Orange Money, coffre-fort chiffré
-            et alertes automatiques : chaque franc et chaque accès sous contrôle absolu.
+            {isEn
+              ? 'Shared or direct digital services, MTN MoMo & Orange Money cash flow, encrypted vault and automated alerts: every franc and credential under full control.'
+              : 'Services partagés ou directs, trésorerie MTN MoMo & Orange Money, coffre-fort chiffré et alertes automatiques : chaque franc et chaque accès sous contrôle absolu.'}
           </p>
 
-          {/* Grille Bento compacte de garanties techniques */}
           <div className="grid grid-cols-2 gap-3 pt-2">
             <div className="p-3.5 rounded-xl bg-[#101311]/90 border border-[#232A25]">
               <ShieldCheck className="w-4 h-4 text-[#2FDD72] mb-2" />
-              <p className="text-xs font-semibold">Coffre-fort AES-256</p>
-              <p className="text-[11px] text-[#8B968F] mt-0.5">Secrets chiffrés avant stockage</p>
+              <p className="text-xs font-semibold">{isEn ? 'AES-256 Vault' : 'Coffre-fort AES-256'}</p>
+              <p className="text-[11px] text-[#8B968F] mt-0.5">
+                {isEn ? 'Secrets encrypted before storage' : 'Secrets chiffrés avant stockage'}
+              </p>
             </div>
             <div className="p-3.5 rounded-xl bg-[#101311]/90 border border-[#232A25]">
               <Sparkles className="w-4 h-4 text-[#2FDD72] mb-2" />
-              <p className="text-xs font-semibold">Copilote IA intégré</p>
-              <p className="text-[11px] text-[#8B968F] mt-0.5">Briefing & détection d'anomalies</p>
+              <p className="text-xs font-semibold">{isEn ? 'Built-in AI Copilot' : 'Copilote IA intégré'}</p>
+              <p className="text-[11px] text-[#8B968F] mt-0.5">
+                {isEn ? 'Daily briefing & anomaly detection' : "Briefing & détection d'anomalies"}
+              </p>
             </div>
           </div>
         </div>
 
-        {/* Bas : Signature sobre */}
         <div className="relative z-10 text-xs text-[#66726A] flex items-center justify-between">
           <span>Nero Compta</span>
           <span className="nc-mono">FCFA · XOF · EUR · USD</span>
@@ -297,10 +452,10 @@ const Login = () => {
       </aside>
 
       {/* ====================================================================
-          PANNEAU DROIT : FORMULAIRE INTERACTIF (Login / Register / OTP)
+          PANNEAU DROIT : FORMULAIRE INTERACTIF
          ==================================================================== */}
       <main className="lg:col-span-6 relative z-10 flex flex-col justify-center items-center px-4 sm:px-8 py-10">
-        {/* Barre top mobile & switch thème */}
+        {/* Barre top : retour mobile + switch FR/EN + thème */}
         <div className="w-full max-w-md flex items-center justify-between mb-6">
           <Link
             to="/"
@@ -308,14 +463,22 @@ const Login = () => {
             style={{ color: 'var(--text-3)' }}
           >
             <ArrowLeft className="w-4 h-4" />
-            Accueil
+            {isEn ? 'Home' : 'Accueil'}
           </Link>
-          <div className="ml-auto">
+          <div className="ml-auto flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setLanguage(lang === 'fr' ? 'en' : 'fr')}
+              className="nc-btn nc-btn-ghost px-2.5 h-9 text-xs nc-mono font-bold"
+              aria-label="Switch language"
+            >
+              {lang.toUpperCase()}
+            </button>
             <button
               type="button"
               onClick={toggleTheme}
               className="nc-btn nc-btn-ghost px-2.5 h-9"
-              aria-label="Changer de thème"
+              aria-label={isEn ? 'Switch theme' : 'Changer de thème'}
             >
               {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
@@ -323,8 +486,8 @@ const Login = () => {
         </div>
 
         <div className="w-full max-w-md nc-card p-6 sm:p-8">
-          {/* Switch Connexion / Créer un compte (masqué pendant la saisie OTP) */}
-          {mode !== 'otp' && (
+          {/* Switch Connexion / Créer un compte */}
+          {showTabsAndOAuth && (
             <div
               className="grid grid-cols-2 p-1 rounded-xl mb-6"
               style={{ backgroundColor: 'var(--surface-2)' }}
@@ -333,8 +496,7 @@ const Login = () => {
                 type="button"
                 onClick={() => {
                   setMode('login');
-                  setError('');
-                  setInfoMsg('');
+                  resetFeedback();
                 }}
                 className="py-2 rounded-lg text-sm font-semibold transition"
                 style={{
@@ -343,14 +505,13 @@ const Login = () => {
                   boxShadow: mode === 'login' ? 'var(--shadow)' : 'none',
                 }}
               >
-                Connexion
+                {isEn ? 'Sign in' : 'Connexion'}
               </button>
               <button
                 type="button"
                 onClick={() => {
                   setMode('register');
-                  setError('');
-                  setInfoMsg('');
+                  resetFeedback();
                 }}
                 className="py-2 rounded-lg text-sm font-semibold transition"
                 style={{
@@ -359,7 +520,7 @@ const Login = () => {
                   boxShadow: mode === 'register' ? 'var(--shadow)' : 'none',
                 }}
               >
-                Créer un compte
+                {isEn ? 'Create account' : 'Créer un compte'}
               </button>
             </div>
           )}
@@ -390,26 +551,28 @@ const Login = () => {
             </div>
           )}
 
-          {/* ----------------------------------------------------------------
-              VUE 1 : CONNEXION
-             ---------------------------------------------------------------- */}
+          {/* VUE 1 : CONNEXION */}
           {mode === 'login' && (
             <form onSubmit={handleLoginSubmit} className="space-y-4">
               <div>
-                <h2 className="font-display font-extrabold text-2xl">Bon retour</h2>
+                <h2 className="font-display font-extrabold text-2xl">
+                  {isEn ? 'Welcome back' : 'Bon retour'}
+                </h2>
                 <p className="text-xs mt-1" style={{ color: 'var(--text-3)' }}>
-                  Connectez-vous avec votre email, identifiant ou compte Google.
+                  {isEn
+                    ? 'Sign in with your email, username or Google account.'
+                    : 'Connectez-vous avec votre email, identifiant ou compte Google.'}
                 </p>
               </div>
 
               <div>
                 <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text-2)' }}>
-                  Email ou Nom d'utilisateur
+                  {isEn ? 'Email or Username' : "Email ou Nom d'utilisateur"}
                 </label>
                 <input
                   type="text"
                   required
-                  placeholder="Ex: Nero ou vous@email.com"
+                  placeholder={isEn ? 'e.g. Nero or you@email.com' : 'Ex: Nero ou vous@email.com'}
                   className="nc-input"
                   value={identifier}
                   onChange={(e) => setIdentifier(e.target.value)}
@@ -417,13 +580,89 @@ const Login = () => {
               </div>
 
               <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="text-xs font-semibold" style={{ color: 'var(--text-2)' }}>
+                    {isEn ? 'Password' : 'Mot de passe'}
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      resetFeedback();
+                      if (identifier.includes('@')) setEmail(identifier);
+                      setMode('forgot');
+                    }}
+                    className="text-xs font-semibold hover:underline"
+                    style={{ color: 'var(--accent-text)' }}
+                  >
+                    {isEn ? 'Forgot password?' : 'Mot de passe oublié ?'}
+                  </button>
+                </div>
+                <div className="relative">
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    className="nc-input pr-10"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((p) => !p)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2"
+                    style={{ color: 'var(--text-3)' }}
+                    aria-label={isEn ? 'Toggle password visibility' : 'Afficher le mot de passe'}
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <button type="submit" disabled={loading} className="w-full nc-btn nc-btn-primary h-11">
+                <Lock className="w-4 h-4" />
+                {loading
+                  ? isEn ? 'Signing in...' : 'Connexion...'
+                  : isEn ? 'Sign in' : 'Se connecter'}
+              </button>
+            </form>
+          )}
+
+          {/* VUE 2 : INSCRIPTION EMAIL + MOT DE PASSE */}
+          {mode === 'register' && (
+            <form onSubmit={handleRegisterSubmit} className="space-y-4">
+              <div>
+                <h2 className="font-display font-extrabold text-2xl">
+                  {isEn ? 'Create your workspace' : 'Créer votre espace'}
+                </h2>
+                <p className="text-xs mt-1" style={{ color: 'var(--text-3)' }}>
+                  {isEn
+                    ? 'We will send a 6-digit code to verify your email address.'
+                    : 'Nous enverrons un code à 6 chiffres pour vérifier votre boîte mail.'}
+                </p>
+              </div>
+
+              <div>
                 <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text-2)' }}>
-                  Mot de passe
+                  {isEn ? 'Email address' : 'Adresse email'}
+                </label>
+                <input
+                  type="email"
+                  required
+                  placeholder="vous@gmail.com"
+                  className="nc-input"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text-2)' }}>
+                  {isEn ? 'Password (min. 8 characters)' : 'Mot de passe (8 caractères min.)'}
                 </label>
                 <div className="relative">
                   <input
                     type={showPassword ? 'text' : 'password'}
                     required
+                    minLength={8}
                     className="nc-input pr-10"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
@@ -439,118 +678,72 @@ const Login = () => {
                 </div>
               </div>
 
-              <button type="submit" disabled={loading} className="w-full nc-btn nc-btn-primary h-11">
-                <Lock className="w-4 h-4" />
-                {loading ? 'Connexion...' : 'Se connecter'}
-              </button>
-            </form>
-          )}
-
-          {/* ----------------------------------------------------------------
-              VUE 2 : INSCRIPTION EMAIL + MOT DE PASSE
-             ---------------------------------------------------------------- */}
-          {mode === 'register' && (
-            <form onSubmit={handleRegisterSubmit} className="space-y-4">
-              <div>
-                <h2 className="font-display font-extrabold text-2xl">Créer votre espace</h2>
-                <p className="text-xs mt-1" style={{ color: 'var(--text-3)' }}>
-                  Nous enverrons un code à 6 chiffres pour vérifier votre vraie boîte mail.
-                </p>
-              </div>
-
               <div>
                 <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text-2)' }}>
-                  Adresse email
+                  {isEn ? 'Confirm password' : 'Confirmer le mot de passe'}
                 </label>
-                <input
-                  type="email"
-                  required
-                  placeholder="vous@gmail.com"
-                  className="nc-input"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text-2)' }}>
-                  Mot de passe (8 caractères min.)
-                </label>
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  required
-                  minLength={8}
-                  className="nc-input"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text-2)' }}>
-                  Confirmer le mot de passe
-                </label>
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  required
-                  minLength={8}
-                  className="nc-input"
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                />
+                <div className="relative">
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    minLength={8}
+                    className="nc-input pr-10"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((p) => !p)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2"
+                    style={{ color: 'var(--text-3)' }}
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
               </div>
 
               <button type="submit" disabled={loading} className="w-full nc-btn nc-btn-primary h-11">
                 <Mail className="w-4 h-4" />
-                {loading ? 'Envoi du code...' : 'Recevoir mon code par email'}
+                {loading
+                  ? isEn ? 'Sending code...' : 'Envoi du code...'
+                  : isEn ? 'Send verification code' : 'Recevoir mon code par email'}
               </button>
             </form>
           )}
 
-          {/* ----------------------------------------------------------------
-              VUE 3 : VALIDATION DU CODE OTP (6 CASES)
-             ---------------------------------------------------------------- */}
+          {/* VUE 3 : VALIDATION DU CODE OTP (EMAIL) */}
           {mode === 'otp' && (
             <form onSubmit={handleVerifyOtp} className="space-y-5">
               <div>
                 <button
                   type="button"
-                  onClick={() => setMode('register')}
+                  onClick={() => {
+                    resetFeedback();
+                    setMode('register');
+                  }}
                   className="inline-flex items-center gap-1.5 text-xs font-medium mb-3"
                   style={{ color: 'var(--text-3)' }}
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
-                  Modifier l'email
+                  {isEn ? 'Change email' : "Modifier l'email"}
                 </button>
-                <h2 className="font-display font-extrabold text-2xl">Code de vérification</h2>
+                <h2 className="font-display font-extrabold text-2xl">
+                  {isEn ? 'Verification code' : 'Code de vérification'}
+                </h2>
                 <p className="text-xs mt-1" style={{ color: 'var(--text-3)' }}>
-                  Saisissez le code à 6 chiffres envoyé à{' '}
+                  {isEn ? 'Enter the 6-digit code sent to ' : 'Saisissez le code à 6 chiffres envoyé à '}
                   <span className="font-semibold" style={{ color: 'var(--text)' }}>
                     {email}
                   </span>
                 </p>
               </div>
 
-              {/* 6 cases OTP en JetBrains Mono */}
-              <div className="grid grid-cols-6 gap-2">
-                {otpDigits.map((digit, idx) => (
-                  <input
-                    key={idx}
-                    ref={(el) => (otpRefs.current[idx] = el)}
-                    type="text"
-                    inputMode="numeric"
-                    maxLength={6}
-                    value={digit}
-                    onChange={(e) => handleOtpChange(idx, e.target.value)}
-                    onKeyDown={(e) => handleOtpKeyDown(idx, e)}
-                    className="nc-input nc-mono text-center text-lg font-bold h-12 px-0"
-                    aria-label={`Chiffre ${idx + 1}`}
-                  />
-                ))}
-              </div>
+              {renderOtpInputs()}
 
               <button type="submit" disabled={loading} className="w-full nc-btn nc-btn-primary h-11">
-                {loading ? 'Vérification...' : 'Valider mon adresse email'}
+                {loading
+                  ? isEn ? 'Verifying...' : 'Vérification...'
+                  : isEn ? 'Verify email' : 'Valider mon adresse email'}
                 <ArrowRight className="w-4 h-4" />
               </button>
 
@@ -564,35 +757,176 @@ const Login = () => {
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
                   {resendCooldown > 0
-                    ? `Renvoyer un code dans ${resendCooldown}s`
-                    : 'Renvoyer un nouveau code'}
+                    ? isEn ? `Resend code in ${resendCooldown}s` : `Renvoyer un code dans ${resendCooldown}s`
+                    : isEn ? 'Resend new code' : 'Renvoyer un nouveau code'}
                 </button>
               </div>
             </form>
           )}
 
-          {/* ----------------------------------------------------------------
-              CONNNEXION GOOGLE + MODE DÉMO (affichés sur Login et Register)
-             ---------------------------------------------------------------- */}
-          {mode !== 'otp' && (
+          {/* VUE 4 : MOT DE PASSE OUBLIÉ — SAISIE EMAIL */}
+          {mode === 'forgot' && (
+            <form onSubmit={handleForgotSubmit} className="space-y-4">
+              <div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetFeedback();
+                    setMode('login');
+                  }}
+                  className="inline-flex items-center gap-1.5 text-xs font-medium mb-3"
+                  style={{ color: 'var(--text-3)' }}
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  {isEn ? 'Back to sign in' : 'Retour à la connexion'}
+                </button>
+                <h2 className="font-display font-extrabold text-2xl">
+                  {isEn ? 'Forgot password' : 'Mot de passe oublié'}
+                </h2>
+                <p className="text-xs mt-1" style={{ color: 'var(--text-3)' }}>
+                  {isEn
+                    ? 'Enter your account email to receive a 6-digit reset code.'
+                    : 'Indiquez votre email pour recevoir un code de réinitialisation à 6 chiffres.'}
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text-2)' }}>
+                  {isEn ? 'Email address' : 'Adresse email'}
+                </label>
+                <input
+                  type="email"
+                  required
+                  placeholder="vous@gmail.com"
+                  className="nc-input"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                />
+              </div>
+
+              <button type="submit" disabled={loading} className="w-full nc-btn nc-btn-primary h-11">
+                <Mail className="w-4 h-4" />
+                {loading
+                  ? isEn ? 'Sending...' : 'Envoi...'
+                  : isEn ? 'Send reset code' : 'Envoyer le code'}
+              </button>
+            </form>
+          )}
+
+          {/* VUE 5 : RÉINITIALISATION (OTP 6 CHIFFRES + NOUVEAU MDP) */}
+          {mode === 'reset' && (
+            <form onSubmit={handleResetSubmit} className="space-y-4">
+              <div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetFeedback();
+                    setMode('forgot');
+                  }}
+                  className="inline-flex items-center gap-1.5 text-xs font-medium mb-3"
+                  style={{ color: 'var(--text-3)' }}
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  {isEn ? 'Change email' : "Modifier l'email"}
+                </button>
+                <h2 className="font-display font-extrabold text-2xl">
+                  {isEn ? 'New password' : 'Nouveau mot de passe'}
+                </h2>
+                <p className="text-xs mt-1" style={{ color: 'var(--text-3)' }}>
+                  {isEn ? 'Enter the code sent to ' : 'Saisissez le code envoyé à '}
+                  <span className="font-semibold" style={{ color: 'var(--text)' }}>
+                    {email}
+                  </span>
+                </p>
+              </div>
+
+              {renderOtpInputs()}
+
+              <div>
+                <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text-2)' }}>
+                  {isEn ? 'New password (min. 8 characters)' : 'Nouveau mot de passe (8 caractères min.)'}
+                </label>
+                <div className="relative">
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    minLength={8}
+                    className="nc-input pr-10"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((p) => !p)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2"
+                    style={{ color: 'var(--text-3)' }}
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text-2)' }}>
+                  {isEn ? 'Confirm new password' : 'Confirmer le mot de passe'}
+                </label>
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  minLength={8}
+                  className="nc-input"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                />
+              </div>
+
+              <button type="submit" disabled={loading} className="w-full nc-btn nc-btn-primary h-11">
+                <KeyRound className="w-4 h-4" />
+                {loading
+                  ? isEn ? 'Updating...' : 'Mise à jour...'
+                  : isEn ? 'Update password' : 'Réinitialiser le mot de passe'}
+              </button>
+
+              <div className="text-center">
+                <button
+                  type="button"
+                  disabled={resendCooldown > 0}
+                  onClick={handleResendOtp}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold disabled:opacity-50"
+                  style={{ color: 'var(--accent-text)' }}
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  {resendCooldown > 0
+                    ? isEn ? `Resend code in ${resendCooldown}s` : `Renvoyer un code dans ${resendCooldown}s`
+                    : isEn ? 'Resend new code' : 'Renvoyer un nouveau code'}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* GOOGLE OAUTH + MODE DÉMO (affichés sur Login et Register uniquement) */}
+          {showTabsAndOAuth && (
             <>
               <div className="my-5 flex items-center gap-3">
                 <div className="h-px flex-1" style={{ backgroundColor: 'var(--border)' }} />
                 <span className="text-[11px] uppercase tracking-wider" style={{ color: 'var(--text-3)' }}>
-                  ou continuer avec
+                  {isEn ? 'or continue with' : 'ou continuer avec'}
                 </span>
                 <div className="h-px flex-1" style={{ backgroundColor: 'var(--border)' }} />
               </div>
 
-              {/* Bouton officiel Google (affiche le sélecteur de comptes Google du téléphone/PC) */}
-              <div className="flex justify-center">
+              <div className="flex justify-center overflow-hidden">
                 {hasGoogleClientId ? (
                   <GoogleLogin
                     onSuccess={handleGoogleSuccess}
-                    onError={() => setError("Connexion Google annulée ou refusée.")}
+                    onError={() =>
+                      setError(
+                        isEn ? 'Google sign-in cancelled or failed.' : 'Connexion Google annulée ou refusée.'
+                      )
+                    }
                     theme={theme === 'dark' ? 'filled_black' : 'outline'}
                     shape="pill"
-                    width="340"
+                    width={String(googleBtnWidth)}
                     text="continue_with"
                   />
                 ) : (
@@ -604,8 +938,17 @@ const Login = () => {
                       color: 'var(--text-3)',
                     }}
                   >
-                    Ajoutez <code className="nc-mono">VITE_GOOGLE_CLIENT_ID</code> dans{' '}
-                    <code className="nc-mono">.env.development</code> pour activer Google.
+                    {isEn ? (
+                      <>
+                        Add <code className="nc-mono">VITE_GOOGLE_CLIENT_ID</code> to{' '}
+                        <code className="nc-mono">.env.development</code> to enable Google.
+                      </>
+                    ) : (
+                      <>
+                        Ajoutez <code className="nc-mono">VITE_GOOGLE_CLIENT_ID</code> dans{' '}
+                        <code className="nc-mono">.env.development</code> pour activer Google.
+                      </>
+                    )}
                   </div>
                 )}
               </div>
@@ -618,7 +961,9 @@ const Login = () => {
                   className="w-full nc-btn nc-btn-secondary h-10 text-xs"
                 >
                   <Play className="w-3.5 h-3.5 fill-current" />
-                  Explorer le Mode Démo Portfolio (sans compte)
+                  {isEn
+                    ? 'Explore Portfolio Demo Mode (no account)'
+                    : 'Explorer le Mode Démo Portfolio (sans compte)'}
                 </button>
               </div>
             </>

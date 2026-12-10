@@ -3,28 +3,29 @@
 // Rôle : Gérer tout le cycle d'authentification SaaS de Nero Compta V2 :
 //        - login (email ou username)
 //        - register + verifyEmail (OTP 6 chiffres) + resendOtp
+//        - forgotPassword + resetPassword (OTP 6 chiffres)
 //        - loginWithGoogle (ID Token vérifié côté backend)
 //        - completeOnboarding (username + langue + devise)
 //        - loginDemo (Mode Démo Portfolio lecture seule)
+//        - Déconnexion propre automatique si le JWT expire (événement 401)
 // ============================================================================
 
 import { createContext, useContext, useState, useEffect } from 'react';
 import api from '../services/api';
+import { useLanguage } from './LanguageContext';
+import { useToast } from './ToastContext';
 import AuthTransitionOverlay from '../components/common/AuthTransitionOverlay';
 
 export const AuthContext = createContext();
 
 export const AuthProvider = ({ children }) => {
+  const { lang } = useLanguage();
+  const { toast } = useToast();
+
   const [user, setUser] = useState(null);
   const [loadingAuth, setLoadingAuth] = useState(true);
-
-  // État de l'animation plein écran lors d'une connexion ou déconnexion
   const [authTransition, setAuthTransition] = useState(null);
 
-  /**
-   * Déclenche brièvement l'overlay Nero Compta (~750 ms) pour rendre la
-   * connexion et la déconnexion fluides et mémorables.
-   */
   const playTransition = (type, message) =>
     new Promise((resolve) => {
       setAuthTransition({ type, message });
@@ -46,7 +47,7 @@ export const AuthProvider = ({ children }) => {
       try {
         const res = await api.get('/auth/verify');
         setUser(res.data.user);
-      } catch (error) {
+      } catch {
         localStorage.removeItem('token');
         setUser(null);
       } finally {
@@ -57,13 +58,27 @@ export const AuthProvider = ({ children }) => {
     checkSession();
   }, []);
 
-  /**
-   * Helper interne : sauvegarde le token JWT et met à jour l'état utilisateur.
-   */
-  const persistSession = async (token, userData, message = 'Initialisation du cockpit...') => {
+  // Écoute l'expiration de session (401) émise par l'intercepteur Axios
+  useEffect(() => {
+    const handleSessionExpired = () => {
+      setUser(null);
+      toast.warning(
+        lang === 'en'
+          ? 'Your session has expired. Please sign in again.'
+          : 'Votre session a expiré. Veuillez vous reconnecter.'
+      );
+    };
+
+    window.addEventListener('nc:session-expired', handleSessionExpired);
+    return () => window.removeEventListener('nc:session-expired', handleSessionExpired);
+  }, [lang, toast]);
+
+  const persistSession = async (token, userData, customMessage) => {
+    const defaultMsg =
+      lang === 'en' ? 'Initializing workspace...' : 'Initialisation du cockpit...';
     localStorage.setItem('token', token);
     setUser(userData);
-    await playTransition('login', message);
+    await playTransition('login', customMessage || defaultMsg);
     return userData;
   };
 
@@ -91,33 +106,47 @@ export const AuthProvider = ({ children }) => {
     return res.data;
   };
 
-  // 5. Connexion / Inscription 1-clic avec Google
+  // 5. Demande de réinitialisation de mot de passe (envoi OTP)
+  const forgotPassword = async (email) => {
+    const res = await api.post('/auth/forgot-password', { email });
+    return res.data;
+  };
+
+  // 6. Validation du code OTP + nouveau mot de passe
+  const resetPassword = async (email, code, password) => {
+    const res = await api.post('/auth/reset-password', { email, code, password });
+    return res.data;
+  };
+
+  // 7. Connexion / Inscription 1-clic avec Google
   const loginWithGoogle = async (credential) => {
     const res = await api.post('/auth/google', { credential });
     return persistSession(res.data.token, res.data.user);
   };
 
-  // 6. Finalisation de l'onboarding (choix du username, langue, devise)
+  // 8. Finalisation de l'onboarding (choix du username, langue, devise)
   const completeOnboarding = async ({ username, language, currency }) => {
     const res = await api.post('/auth/onboarding', { username, language, currency });
     return persistSession(res.data.token, res.data.user);
   };
 
-  // 7. Connexion 1-clic au compte vitrine Démo Portfolio
+  // 9. Connexion 1-clic au compte vitrine Démo Portfolio
   const loginDemo = async () => {
     const res = await api.post('/auth/demo');
     return persistSession(res.data.token, res.data.user);
   };
 
-  // 8. Déconnexion
+  // 10. Déconnexion
   const logout = async () => {
-    await playTransition('logout', 'Fermeture sécurisée...');
+    await playTransition(
+      'logout',
+      lang === 'en' ? 'Signing out securely...' : 'Fermeture sécurisée...'
+    );
     localStorage.removeItem('token');
     setUser(null);
   };
 
   const isDemo = user?.role === 'DEMO';
-  // True si l'utilisateur est inscrit mais n'a pas encore choisi son username / sa langue
   const needsOnboarding = Boolean(user && !user.onboarding_completed && !isDemo);
 
   return (
@@ -132,6 +161,8 @@ export const AuthProvider = ({ children }) => {
         register,
         verifyEmail,
         resendOtp,
+        forgotPassword,
+        resetPassword,
         loginWithGoogle,
         completeOnboarding,
         loginDemo,

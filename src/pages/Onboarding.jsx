@@ -1,30 +1,37 @@
 // ============================================================================
 // frontend/src/pages/Onboarding.jsx
 // Rôle : Étape obligatoire juste après la validation email (OTP) ou Google.
-//        L'utilisateur choisit son nom d'utilisateur, sa langue par défaut
-//        (FR/EN) et sa devise. Ensuite, il est dirigé vers /welcome (le futur
-//        carrousel de présentation des fonctionnalités).
+//        Synchronise immédiatement la langue dans LanguageContext et en base.
 // ============================================================================
 
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { UserCheck, Globe, Coins, ArrowRight } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useLanguage } from '../context/LanguageContext';
 
 const CURRENCIES = ['FCFA', 'XOF', 'EUR', 'USD'];
 
 const Onboarding = () => {
   const { user, completeOnboarding } = useAuth();
+  const { lang, setLanguage } = useLanguage();
   const navigate = useNavigate();
 
-  // Pré-remplit une suggestion à partir du début de l'email
   const suggestedName = user?.email ? user.email.split('@')[0] : '';
 
   const [username, setUsername] = useState(user?.username || suggestedName);
-  const [language, setLanguage] = useState(user?.language || 'fr');
+  const [language, setLocalLanguage] = useState(user?.language || lang || 'fr');
   const [currency, setCurrency] = useState(user?.currency || 'FCFA');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
+  const isEn = language === 'en';
+
+  // Applique la langue immédiatement dans toute l'app dès le clic
+  const handleSelectLanguage = (code) => {
+    setLocalLanguage(code);
+    setLanguage(code);
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -32,11 +39,14 @@ const Onboarding = () => {
     setError('');
 
     try {
+      setLanguage(language);
       await completeOnboarding({ username, language, currency });
-      // Redirige vers l'écran de présentation (carrousel qu'on peaufinera à la fin)
       navigate('/welcome');
     } catch (err) {
-      setError(err.response?.data?.error || "Impossible d'enregistrer votre profil.");
+      setError(
+        err.response?.data?.error ||
+          (isEn ? 'Unable to save your profile.' : "Impossible d'enregistrer votre profil.")
+      );
     } finally {
       setLoading(false);
     }
@@ -53,9 +63,11 @@ const Onboarding = () => {
           </div>
           <div>
             <p className="text-[11px] nc-mono uppercase tracking-wider" style={{ color: 'var(--accent-text)' }}>
-              Configuration initiale
+              {isEn ? 'Initial setup' : 'Configuration initiale'}
             </p>
-            <h1 className="font-display font-extrabold text-2xl">Personnalisez votre espace</h1>
+            <h1 className="font-display font-extrabold text-2xl">
+              {isEn ? 'Customize your workspace' : 'Personnalisez votre espace'}
+            </h1>
           </div>
         </div>
 
@@ -77,13 +89,13 @@ const Onboarding = () => {
           <div>
             <label className="flex items-center gap-2 text-xs font-semibold mb-1.5" style={{ color: 'var(--text-2)' }}>
               <UserCheck className="w-4 h-4" style={{ color: 'var(--accent-text)' }} />
-              Nom d'utilisateur
+              {isEn ? 'Username' : "Nom d'utilisateur"}
             </label>
             <input
               type="text"
               required
               minLength={3}
-              placeholder="Ex: Nero, AlexPro..."
+              placeholder={isEn ? 'e.g. Nero, AlexPro...' : 'Ex: Nero, AlexPro...'}
               className="nc-input"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
@@ -94,28 +106,28 @@ const Onboarding = () => {
           <div>
             <label className="flex items-center gap-2 text-xs font-semibold mb-2" style={{ color: 'var(--text-2)' }}>
               <Globe className="w-4 h-4" style={{ color: 'var(--accent-text)' }} />
-              Langue par défaut de l'application
+              {isEn ? 'Default application language' : "Langue par défaut de l'application"}
             </label>
             <div className="grid grid-cols-2 gap-3">
               {[
                 { code: 'fr', label: 'Français', sub: 'Interface & modèles FR' },
                 { code: 'en', label: 'English', sub: 'Interface & templates EN' },
-              ].map((lang) => {
-                const active = language === lang.code;
+              ].map((item) => {
+                const active = language === item.code;
                 return (
                   <button
-                    key={lang.code}
+                    key={item.code}
                     type="button"
-                    onClick={() => setLanguage(lang.code)}
+                    onClick={() => handleSelectLanguage(item.code)}
                     className="p-3.5 rounded-xl border text-left transition"
                     style={{
                       backgroundColor: active ? 'var(--accent-soft)' : 'var(--surface-2)',
                       borderColor: active ? 'var(--accent)' : 'var(--border)',
                     }}
                   >
-                    <p className="font-semibold text-sm">{lang.label}</p>
+                    <p className="font-semibold text-sm">{item.label}</p>
                     <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-3)' }}>
-                      {lang.sub}
+                      {item.sub}
                     </p>
                   </button>
                 );
@@ -127,7 +139,7 @@ const Onboarding = () => {
           <div>
             <label className="flex items-center gap-2 text-xs font-semibold mb-2" style={{ color: 'var(--text-2)' }}>
               <Coins className="w-4 h-4" style={{ color: 'var(--accent-text)' }} />
-              Devise principale
+              {isEn ? 'Primary currency' : 'Devise principale'}
             </label>
             <div className="grid grid-cols-4 gap-2">
               {CURRENCIES.map((cur) => {
@@ -152,7 +164,9 @@ const Onboarding = () => {
           </div>
 
           <button type="submit" disabled={loading} className="w-full nc-btn nc-btn-primary h-11 mt-2">
-            {loading ? 'Enregistrement...' : 'Continuer vers la découverte'}
+            {loading
+              ? isEn ? 'Saving...' : 'Enregistrement...'
+              : isEn ? 'Continue to the tour' : 'Continuer vers la découverte'}
             <ArrowRight className="w-4 h-4" />
           </button>
         </form>
