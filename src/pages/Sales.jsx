@@ -1,7 +1,7 @@
 // ============================================================================
-// frontend/src/pages/Sales.jsx (V2.1)
+// frontend/src/pages/Sales.jsx (V2.2)
 // Rôle : Poste de commande commercial de Nero Compta (/app/ventes).
-//        - 3 onglets : Ventes (regroupées par client), À encaisser, Clients
+//        - 3 onglets : Ventes (classées par Service > Compte > Clients, ou par Client), À encaisser, Clients
 //        - Vente Express fluide sans popup WhatsApp forcé à la validation
 //        - Bouton "Envoyer accès" à la demande (WhatsApp 1-clic)
 //        - Migration individuelle d'un abonnement vers un autre compte/profil
@@ -32,6 +32,7 @@ import {
   Pencil,
   Copy,
   Check,
+  Layers,
 } from 'lucide-react';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
@@ -132,10 +133,12 @@ const Sales = () => {
   const [templates, setTemplates] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  // Recherche, filtres et groupes clients ouverts (accordéons)
+  // Recherche, filtres, mode de vue et accordéons (comptes / clients)
   const [search, setSearch] = useState('');
   const [filterServiceId, setFilterServiceId] = useState('ALL');
-  const [filterStatus, setFilterStatus] = useState('ALL');
+  const [filterStatus, setFilterStatus] = useState('ACTIVE');
+  const [viewMode, setViewMode] = useState('byAccount'); // 'byAccount' | 'byClient'
+  const [toggledAccounts, setToggledAccounts] = useState({});
   const [expandedClients, setExpandedClients] = useState({});
 
   // Tiroirs latéraux & Modales
@@ -245,11 +248,11 @@ const Sales = () => {
   const normalizedQuery = search.trim().toLowerCase();
   const normalizedPhoneQuery = search.replace(/\s+/g, '').toLowerCase();
 
-  const filteredSubscriptions = useMemo(() => {
+  // Pré-filtre commun (service + recherche texte) pour des compteurs Actifs/Expirés exacts
+  const baseFilteredSubscriptions = useMemo(() => {
     const baseList = activeTab === 'unpaid' ? unpaidSubs : subscriptions;
     return baseList.filter((sub) => {
       if (filterServiceId !== 'ALL' && sub.service_id !== filterServiceId) return false;
-      if (activeTab !== 'unpaid' && filterStatus !== 'ALL' && sub.status !== filterStatus) return false;
       if (!normalizedQuery) return true;
       const nameMatch = (sub.client?.name || '').toLowerCase().includes(normalizedQuery);
       const phoneMatch = (sub.client?.whatsapp_number || '')
@@ -257,12 +260,33 @@ const Sales = () => {
         .toLowerCase()
         .includes(normalizedPhoneQuery);
       const serviceMatch = (sub.service?.name || '').toLowerCase().includes(normalizedQuery);
-      const accountMatch = (sub.profile?.account?.email || '').toLowerCase().includes(normalizedQuery);
+      const accountMatch =
+        (sub.profile?.account?.email || '').toLowerCase().includes(normalizedQuery) ||
+        (sub.profile?.account?.label || '').toLowerCase().includes(normalizedQuery);
       return nameMatch || phoneMatch || serviceMatch || accountMatch;
     });
-  }, [activeTab, unpaidSubs, subscriptions, filterServiceId, filterStatus, normalizedQuery, normalizedPhoneQuery]);
+  }, [activeTab, unpaidSubs, subscriptions, filterServiceId, normalizedQuery, normalizedPhoneQuery]);
 
-  // Regroupe les abonnements par client pour l'onglet "Ventes"
+  const statusCounts = useMemo(() => {
+    let active = 0;
+    let expired = 0;
+    for (const sub of baseFilteredSubscriptions) {
+      if (sub.status === 'ACTIVE') active += 1;
+      else if (sub.status === 'EXPIRED') expired += 1;
+    }
+    return {
+      ACTIVE: active,
+      EXPIRED: expired,
+      ALL: baseFilteredSubscriptions.length,
+    };
+  }, [baseFilteredSubscriptions]);
+
+  const filteredSubscriptions = useMemo(() => {
+    if (activeTab === 'unpaid' || filterStatus === 'ALL') return baseFilteredSubscriptions;
+    return baseFilteredSubscriptions.filter((sub) => sub.status === filterStatus);
+  }, [activeTab, filterStatus, baseFilteredSubscriptions]);
+
+  // Regroupe les abonnements par client (mode secondaire "Par client")
   const groupedSalesByClient = useMemo(() => {
     const map = new Map();
     for (const sub of filteredSubscriptions) {
@@ -281,8 +305,114 @@ const Sales = () => {
       group.totalUnpaid += Math.max(0, sub.agreed_price - sub.amount_paid);
       if (sub.status === 'ACTIVE') group.activeCount += 1;
     }
-    return Array.from(map.values());
+    return Array.from(map.values()).sort((a, b) => b.activeCount - a.activeCount);
   }, [filteredSubscriptions]);
+
+  // Regroupe les abonnements par Service -> Compte -> Clients (mode par défaut)
+  const groupedSalesByService = useMemo(() => {
+    const serviceMap = new Map();
+
+    for (const sub of filteredSubscriptions) {
+      const serviceId = sub.service_id || sub.service?.id || 'unknown';
+      if (!serviceMap.has(serviceId)) {
+        serviceMap.set(serviceId, {
+          serviceId,
+          serviceName: sub.service?.name || (isEn ? 'Other service' : 'Autre service'),
+          serviceColor: sub.service?.color || 'var(--accent)',
+          serviceIconUrl: sub.service?.icon_url || null,
+          serviceType: sub.service?.type || 'ACCOUNT_BASED',
+          totalSubs: 0,
+          activeCount: 0,
+          expiredCount: 0,
+          totalUnpaid: 0,
+          accountsMap: new Map(),
+        });
+      }
+
+      const srvGroup = serviceMap.get(serviceId);
+      const remaining = Math.max(0, sub.agreed_price - sub.amount_paid);
+      srvGroup.totalSubs += 1;
+      srvGroup.totalUnpaid += remaining;
+      if (sub.status === 'ACTIVE') srvGroup.activeCount += 1;
+      else if (sub.status === 'EXPIRED') srvGroup.expiredCount += 1;
+
+      const acct = sub.profile?.account || null;
+      const isDirect = !acct;
+      const accountKey = isDirect
+        ? `${serviceId}::DIRECT`
+        : `${serviceId}::${acct.id || `${acct.label || ''}::${acct.email || ''}`}`;
+
+      if (!srvGroup.accountsMap.has(accountKey)) {
+        srvGroup.accountsMap.set(accountKey, {
+          accountKey,
+          isDirect,
+          label: isDirect
+            ? isEn
+              ? 'Direct sales (no account)'
+              : 'Ventes directes (sans compte)'
+            : acct.label || acct.email,
+          email: isDirect ? null : acct.email || null,
+          subs: [],
+          activeCount: 0,
+          expiredCount: 0,
+          totalUnpaid: 0,
+        });
+      }
+
+      const accGroup = srvGroup.accountsMap.get(accountKey);
+      accGroup.subs.push(sub);
+      accGroup.totalUnpaid += remaining;
+      if (sub.status === 'ACTIVE') accGroup.activeCount += 1;
+      else if (sub.status === 'EXPIRED') accGroup.expiredCount += 1;
+    }
+
+    // Tri propre : Services (actifs desc, nom asc) -> Comptes (actifs desc, tri naturel #1/#2/#10) -> Clients (urgence)
+    return Array.from(serviceMap.values())
+      .map((srv) => {
+        const accountsList = Array.from(srv.accountsMap.values())
+          .map((acc) => {
+            acc.subs.sort((a, b) => {
+              const aActive = a.status === 'ACTIVE' ? 0 : 1;
+              const bActive = b.status === 'ACTIVE' ? 0 : 1;
+              if (aActive !== bActive) return aActive - bActive;
+              const aEnd = new Date(a.end_date).getTime();
+              const bEnd = new Date(b.end_date).getTime();
+              return aActive === 0 ? aEnd - bEnd : bEnd - aEnd;
+            });
+            return acc;
+          })
+          .sort((a, b) => {
+            if (a.isDirect !== b.isDirect) return a.isDirect ? 1 : -1;
+            if (b.activeCount !== a.activeCount) return b.activeCount - a.activeCount;
+            return a.label.localeCompare(b.label, locale, { numeric: true, sensitivity: 'base' });
+          });
+
+        return {
+          ...srv,
+          accounts: accountsList,
+        };
+      })
+      .sort((a, b) => {
+        if (b.activeCount !== a.activeCount) return b.activeCount - a.activeCount;
+        return a.serviceName.localeCompare(b.serviceName, locale, { sensitivity: 'base' });
+      });
+  }, [filteredSubscriptions, isEn, locale]);
+
+  // Ouverture intelligente des comptes : ouverts par défaut sur Actifs/Recherche, repliés sur gros historiques expirés
+  const isAccountExpanded = useCallback(
+    (accountGroup) => {
+      if (toggledAccounts[accountGroup.accountKey] !== undefined) {
+        return toggledAccounts[accountGroup.accountKey];
+      }
+      if (normalizedQuery || filterStatus === 'ACTIVE') return true;
+      return accountGroup.activeCount > 0 && accountGroup.subs.length <= 10;
+    },
+    [toggledAccounts, normalizedQuery, filterStatus]
+  );
+
+  const toggleAccountCard = (accountKey, currentlyOpen) => {
+    setToggledAccounts((prev) => ({ ...prev, [accountKey]: !currentlyOpen }));
+  };
 
   const filteredClients = useMemo(() => {
     if (!normalizedQuery) return clients;
@@ -665,7 +795,10 @@ const Sales = () => {
   /**
    * Rend une ligne d'abonnement réutilisable (dans un groupe client ou dans "À encaisser").
    */
-  const renderSubscriptionRow = (sub, { showClientHeader = true, nested = false } = {}) => {
+  const renderSubscriptionRow = (
+    sub,
+    { showClientHeader = true, nested = false, insideAccount = false } = {}
+  ) => {
     const countdown = getCountdownInfo(sub.end_date, sub.status, lang);
     const remaining = Math.max(0, sub.agreed_price - sub.amount_paid);
     const isAccountBased = sub.service?.type === 'ACCOUNT_BASED';
@@ -678,9 +811,18 @@ const Sales = () => {
         }`}
         style={nested ? { backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' } : undefined}
       >
-        {/* Bloc gauche : Logo service + Client / Détails écran */}
+        {/* Bloc gauche : Avatar client (en vue compte) ou Logo service + Détails écran */}
         <div className="flex items-start gap-3 min-w-0">
-          <ServiceLogo name={sub.service?.name} iconUrl={sub.service?.icon_url} size="md" />
+          {insideAccount ? (
+            <div
+              className="w-9 h-9 rounded-xl flex items-center justify-center font-display font-extrabold text-xs shrink-0"
+              style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-text)' }}
+            >
+              {getInitials(sub.client?.name)}
+            </div>
+          ) : (
+            <ServiceLogo name={sub.service?.name} iconUrl={sub.service?.icon_url} size="md" />
+          )}
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               {showClientHeader && (
@@ -688,9 +830,11 @@ const Sales = () => {
                   {sub.client?.name}
                 </span>
               )}
-              <span className="font-semibold text-xs sm:text-sm" style={{ color: 'var(--text)' }}>
-                {sub.service?.name}
-              </span>
+              {!insideAccount && (
+                <span className="font-semibold text-xs sm:text-sm" style={{ color: 'var(--text)' }}>
+                  {sub.service?.name}
+                </span>
+              )}
               <span
                 className="text-[11px] font-semibold px-2 py-0.5 rounded-full"
                 style={{ backgroundColor: countdown.bg, color: countdown.color }}
@@ -712,8 +856,12 @@ const Sales = () => {
               {isAccountBased && sub.profile ? (
                 <span className="inline-flex items-center gap-1">
                   <Monitor className="w-3.5 h-3.5" />
-                  <span>{sub.profile.account?.label || sub.profile.account?.email}</span>
-                  <span>•</span>
+                  {!insideAccount && (
+                    <>
+                      <span>{sub.profile.account?.label || sub.profile.account?.email}</span>
+                      <span>•</span>
+                    </>
+                  )}
                   <span className="font-medium" style={{ color: 'var(--text-2)' }}>
                     {sub.profile.name}
                   </span>
@@ -733,6 +881,9 @@ const Sales = () => {
                 {new Date(sub.start_date).toLocaleDateString(locale)} →{' '}
                 {new Date(sub.end_date).toLocaleDateString(locale)}
               </span>
+              {insideAccount && sub.client?.whatsapp_number && (
+                <span className="nc-mono text-[11px]">{sub.client.whatsapp_number}</span>
+              )}
             </div>
           </div>
         </div>
@@ -904,15 +1055,37 @@ const Sales = () => {
               </select>
 
               {activeTab === 'subscriptions' && (
-                <select
-                  value={filterStatus}
-                  onChange={(e) => setFilterStatus(e.target.value)}
-                  className="nc-input w-auto text-xs"
+                <div
+                  className="inline-flex items-center p-0.5 rounded-xl border"
+                  style={{ backgroundColor: 'var(--surface-2)', borderColor: 'var(--border)' }}
                 >
-                  <option value="ALL">{t('sales.allStatuses')}</option>
-                  <option value="ACTIVE">{t('sales.statusActive')}</option>
-                  <option value="EXPIRED">{t('sales.statusExpired')}</option>
-                </select>
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('byAccount')}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition"
+                    style={
+                      viewMode === 'byAccount'
+                        ? { backgroundColor: 'var(--surface)', color: 'var(--text)' }
+                        : { color: 'var(--text-3)' }
+                    }
+                  >
+                    <Layers className="w-3.5 h-3.5" />
+                    <span>{isEn ? 'By account' : 'Par compte'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('byClient')}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition"
+                    style={
+                      viewMode === 'byClient'
+                        ? { backgroundColor: 'var(--surface)', color: 'var(--text)' }
+                        : { color: 'var(--text-3)' }
+                    }
+                  >
+                    <Users className="w-3.5 h-3.5" />
+                    <span>{isEn ? 'By client' : 'Par client'}</span>
+                  </button>
+                </div>
               )}
             </>
           )}
@@ -927,90 +1100,338 @@ const Sales = () => {
           {t('common.loading')}
         </div>
       ) : activeTab === 'subscriptions' ? (
-        /* --- ONGLET 1 : VENTES REGROUPÉES PAR CLIENT --- */
-        groupedSalesByClient.length === 0 ? (
-          <div className="nc-card p-10 text-center text-sm" style={{ color: 'var(--text-3)' }}>
-            {t('sales.noSales')}
-          </div>
-        ) : (
-          <div className="space-y-3">
-            {groupedSalesByClient.map((group) => {
-              // Cas 1 : Le client n'a qu'un seul abonnement -> affichage direct sans clic supplémentaire
-              if (group.subs.length === 1) {
-                return renderSubscriptionRow(group.subs[0], { showClientHeader: true, nested: false });
-              }
-
-              // Cas 2 : Le client a 2+ abonnements -> carte accordéon regroupée
-              const isOpen = !!expandedClients[group.clientId];
-              return (
-                <div key={group.clientId} className="nc-card overflow-hidden">
+        /* --- ONGLET 1 : VENTES (PAR SERVICE & COMPTE PAR DÉFAUT, OU PAR CLIENT) --- */
+        <div className="space-y-5">
+          {/* Pilules rapides de statut : Actifs par défaut */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                { id: 'ACTIVE', label: t('sales.statusActive'), count: statusCounts.ACTIVE },
+                { id: 'EXPIRED', label: t('sales.statusExpired'), count: statusCounts.EXPIRED },
+                { id: 'ALL', label: t('sales.allStatuses'), count: statusCounts.ALL },
+              ].map((pill) => {
+                const isSelected = filterStatus === pill.id;
+                return (
                   <button
+                    key={pill.id}
                     type="button"
-                    onClick={() =>
-                      setExpandedClients((prev) => ({ ...prev, [group.clientId]: !prev[group.clientId] }))
+                    onClick={() => {
+                      setFilterStatus(pill.id);
+                      setToggledAccounts({});
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border transition"
+                    style={
+                      isSelected
+                        ? {
+                            backgroundColor: 'var(--accent-soft)',
+                            color: 'var(--accent-text)',
+                            borderColor: 'var(--accent)',
+                          }
+                        : {
+                            backgroundColor: 'var(--surface)',
+                            color: 'var(--text-2)',
+                            borderColor: 'var(--border)',
+                          }
                     }
-                    className="w-full p-4 flex items-center justify-between gap-3 text-left transition hover:opacity-95"
                   >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div
-                        className="w-10 h-10 rounded-xl flex items-center justify-center font-display font-extrabold text-xs shrink-0"
-                        style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-text)' }}
-                      >
-                        {getInitials(group.client?.name)}
-                      </div>
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-display font-bold text-sm sm:text-base truncate">
-                            {group.client?.name}
-                          </span>
-                          <span
-                            className="text-[11px] font-semibold px-2 py-0.5 rounded-full"
-                            style={{ backgroundColor: 'var(--surface-2)', color: 'var(--text-2)' }}
-                          >
-                            {t('sales.subsCount', { count: group.subs.length })}
-                          </span>
-                          {group.totalUnpaid > 0 && (
-                            <span
-                              className={`text-[11px] font-semibold px-2 py-0.5 rounded-full nc-num ${blurClass}`}
-                              style={{ backgroundColor: 'var(--warning-soft)', color: 'var(--warning)' }}
-                            >
-                              {t('sales.remaining')}: {group.totalUnpaid.toLocaleString(locale)} {currency}
-                            </span>
-                          )}
-                        </div>
-                        <div className="mt-1 flex items-center gap-1.5">
-                          {group.subs.slice(0, 4).map((s) => (
-                            <ServiceLogo
-                              key={s.id}
-                              name={s.service?.name}
-                              iconUrl={s.service?.icon_url}
-                              size="sm"
-                            />
-                          ))}
-                          <span className="text-xs ml-1 nc-mono" style={{ color: 'var(--text-3)' }}>
-                            {group.client?.whatsapp_number}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0" style={{ color: 'var(--text-3)' }}>
-                      {isOpen ? <ChevronDown className="w-5 h-5" /> : <ChevronRight className="w-5 h-5" />}
-                    </div>
+                    <span>{pill.label}</span>
+                    <span
+                      className="px-1.5 py-0.5 rounded-full text-[10px] nc-num"
+                      style={{
+                        backgroundColor: isSelected ? 'var(--surface)' : 'var(--surface-2)',
+                        color: isSelected ? 'var(--accent-text)' : 'var(--text-3)',
+                      }}
+                    >
+                      {pill.count}
+                    </span>
                   </button>
+                );
+              })}
+            </div>
 
-                  {isOpen && (
-                    <div className="px-4 pb-4 pt-1 space-y-2.5 border-t" style={{ borderColor: 'var(--border)' }}>
-                      {group.subs.map((sub) =>
-                        renderSubscriptionRow(sub, { showClientHeader: false, nested: true })
+            {viewMode === 'byAccount' && groupedSalesByService.length > 0 && (
+              <div className="flex items-center gap-2 text-xs" style={{ color: 'var(--text-3)' }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = {};
+                    for (const srv of groupedSalesByService) {
+                      for (const acc of srv.accounts) next[acc.accountKey] = true;
+                    }
+                    setToggledAccounts(next);
+                  }}
+                  className="hover:underline"
+                >
+                  {isEn ? 'Expand all' : 'Tout déplier'}
+                </button>
+                <span>•</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = {};
+                    for (const srv of groupedSalesByService) {
+                      for (const acc of srv.accounts) next[acc.accountKey] = false;
+                    }
+                    setToggledAccounts(next);
+                  }}
+                  className="hover:underline"
+                >
+                  {isEn ? 'Collapse all' : 'Tout replier'}
+                </button>
+              </div>
+            )}
+          </div>
+
+          {filteredSubscriptions.length === 0 ? (
+            <div className="nc-card p-10 text-center text-sm space-y-2" style={{ color: 'var(--text-3)' }}>
+              <p>{t('sales.noSales')}</p>
+              {filterStatus === 'ACTIVE' && statusCounts.ALL > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFilterStatus('ALL');
+                    setToggledAccounts({});
+                  }}
+                  className="nc-btn nc-btn-secondary text-xs mx-auto"
+                >
+                  {isEn
+                    ? `Show all ${statusCounts.ALL} subscriptions`
+                    : `Afficher les ${statusCounts.ALL} abonnements (historique inclus)`}
+                </button>
+              )}
+            </div>
+          ) : viewMode === 'byAccount' ? (
+            /* --- VUE HIÉRARCHIQUE : SERVICE -> COMPTE -> CLIENTS --- */
+            <div className="space-y-6">
+              {groupedSalesByService.map((srvGroup) => (
+                <section key={srvGroup.serviceId} className="space-y-3">
+                  {/* En-tête de section Service */}
+                  <div
+                    className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b"
+                    style={{ borderColor: 'var(--border)' }}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <ServiceLogo
+                        name={srvGroup.serviceName}
+                        iconUrl={srvGroup.serviceIconUrl}
+                        size="sm"
+                      />
+                      <h2 className="font-display font-extrabold text-base sm:text-lg">
+                        {srvGroup.serviceName}
+                      </h2>
+                      <span
+                        className="text-[11px] font-semibold px-2 py-0.5 rounded-full"
+                        style={{ backgroundColor: 'var(--surface-2)', color: 'var(--text-2)' }}
+                      >
+                        {srvGroup.accounts.length}{' '}
+                        {srvGroup.accounts.length > 1
+                          ? isEn
+                            ? 'accounts'
+                            : 'comptes'
+                          : isEn
+                            ? 'account'
+                            : 'compte'}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      {srvGroup.activeCount > 0 && (
+                        <span
+                          className="font-semibold px-2.5 py-0.5 rounded-full"
+                          style={{ backgroundColor: 'var(--success-soft)', color: 'var(--success)' }}
+                        >
+                          {srvGroup.activeCount} {isEn ? 'active' : srvGroup.activeCount > 1 ? 'actifs' : 'actif'}
+                        </span>
+                      )}
+                      {srvGroup.expiredCount > 0 && filterStatus !== 'ACTIVE' && (
+                        <span
+                          className="font-semibold px-2.5 py-0.5 rounded-full"
+                          style={{ backgroundColor: 'var(--surface-2)', color: 'var(--text-3)' }}
+                        >
+                          {srvGroup.expiredCount}{' '}
+                          {isEn ? 'expired' : srvGroup.expiredCount > 1 ? 'expirés' : 'expiré'}
+                        </span>
+                      )}
+                      {srvGroup.totalUnpaid > 0 && (
+                        <span
+                          className={`font-semibold px-2.5 py-0.5 rounded-full nc-num ${blurClass}`}
+                          style={{ backgroundColor: 'var(--warning-soft)', color: 'var(--warning)' }}
+                        >
+                          {t('sales.remaining')}: {srvGroup.totalUnpaid.toLocaleString(locale)} {currency}
+                        </span>
                       )}
                     </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )
+                  </div>
+
+                  {/* Cartes Compte sous ce Service */}
+                  <div className="space-y-3">
+                    {srvGroup.accounts.map((accGroup) => {
+                      const isOpen = isAccountExpanded(accGroup);
+                      return (
+                        <div
+                          key={accGroup.accountKey}
+                          className="nc-card overflow-hidden"
+                          style={{ borderLeft: `3px solid ${srvGroup.serviceColor}` }}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => toggleAccountCard(accGroup.accountKey, isOpen)}
+                            className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left transition hover:opacity-95"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div
+                                className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+                                style={{ backgroundColor: 'var(--surface-2)', color: 'var(--text-2)' }}
+                              >
+                                {accGroup.isDirect ? (
+                                  <Zap className="w-4 h-4" />
+                                ) : (
+                                  <Monitor className="w-4 h-4" />
+                                )}
+                              </div>
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="font-display font-bold text-sm sm:text-base truncate">
+                                    {accGroup.label}
+                                  </span>
+                                  <span
+                                    className="text-[11px] font-semibold px-2 py-0.5 rounded-full"
+                                    style={{
+                                      backgroundColor:
+                                        accGroup.activeCount > 0 ? 'var(--success-soft)' : 'var(--surface-2)',
+                                      color:
+                                        accGroup.activeCount > 0 ? 'var(--success)' : 'var(--text-3)',
+                                    }}
+                                  >
+                                    {accGroup.subs.length}{' '}
+                                    {accGroup.subs.length > 1 ? 'clients' : 'client'}
+                                  </span>
+                                  {accGroup.totalUnpaid > 0 && (
+                                    <span
+                                      className={`text-[11px] font-semibold px-2 py-0.5 rounded-full nc-num ${blurClass}`}
+                                      style={{ backgroundColor: 'var(--warning-soft)', color: 'var(--warning)' }}
+                                    >
+                                      {t('sales.remaining')}: {accGroup.totalUnpaid.toLocaleString(locale)} {currency}
+                                    </span>
+                                  )}
+                                </div>
+                                {accGroup.email && accGroup.email !== accGroup.label && (
+                                  <p className="text-xs truncate nc-mono mt-0.5" style={{ color: 'var(--text-3)' }}>
+                                    {accGroup.email}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-2 shrink-0" style={{ color: 'var(--text-3)' }}>
+                              {isOpen ? (
+                                <ChevronDown className="w-5 h-5" />
+                              ) : (
+                                <ChevronRight className="w-5 h-5" />
+                              )}
+                            </div>
+                          </button>
+
+                          {isOpen && (
+                            <div
+                              className="px-4 pb-4 pt-2.5 space-y-2.5 border-t"
+                              style={{ borderColor: 'var(--border)' }}
+                            >
+                              {accGroup.subs.map((sub) =>
+                                renderSubscriptionRow(sub, {
+                                  showClientHeader: true,
+                                  nested: true,
+                                  insideAccount: true,
+                                })
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              ))}
+            </div>
+          ) : (
+            /* --- VUE SECONDAIRE : REGROUPÉE PAR CLIENT --- */
+            <div className="space-y-3">
+              {groupedSalesByClient.map((group) => {
+                if (group.subs.length === 1) {
+                  return renderSubscriptionRow(group.subs[0], { showClientHeader: true, nested: false });
+                }
+
+                const isOpen = !!expandedClients[group.clientId];
+                return (
+                  <div key={group.clientId} className="nc-card overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedClients((prev) => ({ ...prev, [group.clientId]: !prev[group.clientId] }))
+                      }
+                      className="w-full p-4 flex items-center justify-between gap-3 text-left transition hover:opacity-95"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div
+                          className="w-10 h-10 rounded-xl flex items-center justify-center font-display font-extrabold text-xs shrink-0"
+                          style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-text)' }}
+                        >
+                          {getInitials(group.client?.name)}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-display font-bold text-sm sm:text-base truncate">
+                              {group.client?.name}
+                            </span>
+                            <span
+                              className="text-[11px] font-semibold px-2 py-0.5 rounded-full"
+                              style={{ backgroundColor: 'var(--surface-2)', color: 'var(--text-2)' }}
+                            >
+                              {t('sales.subsCount', { count: group.subs.length })}
+                            </span>
+                            {group.totalUnpaid > 0 && (
+                              <span
+                                className={`text-[11px] font-semibold px-2 py-0.5 rounded-full nc-num ${blurClass}`}
+                                style={{ backgroundColor: 'var(--warning-soft)', color: 'var(--warning)' }}
+                              >
+                                {t('sales.remaining')}: {group.totalUnpaid.toLocaleString(locale)} {currency}
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-1 flex items-center gap-1.5">
+                            {group.subs.slice(0, 4).map((s) => (
+                              <ServiceLogo
+                                key={s.id}
+                                name={s.service?.name}
+                                iconUrl={s.service?.icon_url}
+                                size="sm"
+                              />
+                            ))}
+                            <span className="text-xs ml-1 nc-mono" style={{ color: 'var(--text-3)' }}>
+                              {group.client?.whatsapp_number}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0" style={{ color: 'var(--text-3)' }}>
+                        {isOpen ? <ChevronDown className="w-5 h-5" /> : <ChevronRight className="w-5 h-5" />}
+                      </div>
+                    </button>
+
+                    {isOpen && (
+                      <div className="px-4 pb-4 pt-1 space-y-2.5 border-t" style={{ borderColor: 'var(--border)' }}>
+                        {group.subs.map((sub) =>
+                          renderSubscriptionRow(sub, { showClientHeader: false, nested: true })
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
       ) : activeTab === 'unpaid' ? (
         /* --- ONGLET 2 : À ENCAISSER --- */
         <div className="space-y-4">
